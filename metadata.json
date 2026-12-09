@@ -1,0 +1,6 @@
+{
+  "name": "VCW",
+  "description": "Virtual Card Wallet — 100% offline encrypted card vault with biometric login, realistic 3D card animations, and card expiry date reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

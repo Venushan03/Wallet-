@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">VCW</string>
+    <string name="app_full_name">Virtual Card Wallet</string>
+    <string name="offline_badge">100% Offline Vault</string>
+    <string name="vault_locked_subtitle">Hardware-encrypted local storage • Zero internet access</string>
+    <string name="unlock_biometrics">Unlock with Biometrics</string>
+    <string name="unlock_with_pin">Use Vault PIN</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_payments">Payments</string>
+    <string name="nav_expiry">Reminders</string>
+    <string name="nav_settings">Security</string>
+    <string name="add_card_title">Add Virtual Card</string>
+    <string name="edit_card_title">Edit Card</string>
+    <string name="expiry_channel_name">Card Expiry Reminders</string>
+    <string name="expiry_channel_description">Offline alerts before your virtual cards expire</string>
+</resources>
