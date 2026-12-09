@@ -68,20 +68,26 @@ jobs:
           if-no-files-found: error
 
       - name: Build Release APK & AAB (if keystore secret provided)
-        if: ${{ (inputs.build_release == true || inputs.build_release == 'true') && secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        if: ${{ inputs.build_release == true }}
         env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Skipping release build: RELEASE_KEYSTORE_BASE64 secret is not configured."
+            exit 0
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
           ./gradlew :app:assembleRelease :app:bundleRelease
 
       - name: Upload Release artifacts
-        if: ${{ (inputs.build_release == true || inputs.build_release == 'true') && secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        if: ${{ inputs.build_release == true }}
         uses: actions/upload-artifact@v4
         with:
           name: VCW-release-builds
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/bundle/release/*.aab
+          if-no-files-found: ignore
