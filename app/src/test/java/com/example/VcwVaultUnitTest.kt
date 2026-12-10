@@ -6,9 +6,12 @@ import com.example.data.model.CardStyle
 import com.example.data.model.ExpiryStatus
 import com.example.data.model.VirtualCard
 import com.example.data.repository.CardRepository
+import com.example.nfc.NfcTapSessionManager
 import com.example.reminders.ExpiryCalculator
 import java.util.Calendar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +56,35 @@ class VcwVaultUnitTest {
 
     val healthyCard = expiredCard.copy(expiryMonth = 6, expiryYear = 2028)
     assertEquals(ExpiryStatus.HEALTHY, ExpiryCalculator.statusForCard(healthyCard, 30, now))
+  }
+
+  @Test
+  fun `nfc tap session manager arms single use token and disarms cleanly`() {
+    val card =
+      VirtualCard(
+        id = 7L,
+        nickname = "NFC Test Card",
+        holderName = "TEST USER",
+        cardNumber = "4111111111114829",
+        expiryMonth = 6,
+        expiryYear = 2029,
+        cvv = "321",
+        network = CardNetwork.VISA,
+        style = CardStyle.AURORA_PRISM,
+        category = CardCategory.PERSONAL,
+        spendingLimit = 1000.0,
+        spentAmount = 0.0,
+        isFrozen = false,
+        reminderEnabled = true,
+      )
+    val session = NfcTapSessionManager.armCard(card, durationSeconds = 30)
+    assertTrue(session.singleUseToken.startsWith("VCW-NFC-4829-"))
+    assertNotNull(NfcTapSessionManager.getValidArmedSession())
+
+    NfcTapSessionManager.recordTerminalTap()
+    assertEquals(1, NfcTapSessionManager.getValidArmedSession()?.tapDetectedCount)
+
+    NfcTapSessionManager.disarm()
+    assertNull(NfcTapSessionManager.getValidArmedSession())
   }
 }

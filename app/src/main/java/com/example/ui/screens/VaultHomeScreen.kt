@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payment
 import androidx.compose.material.icons.rounded.Settings
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ExpiryStatus
 import com.example.data.model.VirtualCard
+import com.example.nfc.NfcHardwareState
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.components.CardDeckCarousel
 import com.example.ui.components.VirtualCard3D
@@ -93,11 +95,13 @@ fun VaultHomeScreen(
   revealedCardIds: Set<Long>,
   expirySummary: ExpirySummary,
   expiryLeadDays: Int,
+  nfcState: NfcHardwareState,
   selectedCardIndex: Int,
   onSelectCardIndex: (Int) -> Unit,
   onAddCard: () -> Unit,
   onOpenCardDetail: (Long) -> Unit,
   onOpenExpiryAlerts: () -> Unit,
+  onOpenNfcCenter: (Long?) -> Unit,
   onRequestRevealCard: (VirtualCard) -> Unit,
   onHideCard: (Long) -> Unit,
   onCopyCardNumber: (VirtualCard) -> Unit,
@@ -179,7 +183,42 @@ fun VaultHomeScreen(
         }
       }
 
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        val nfcIsOn = nfcState == NfcHardwareState.ON
+        val nfcColor = if (nfcIsOn) VaultEmerald else CrimsonAlert
+        Surface(
+          color = nfcColor.copy(alpha = 0.16f),
+          shape = RoundedCornerShape(50),
+          modifier =
+            Modifier.border(1.dp, nfcColor.copy(alpha = 0.55f), RoundedCornerShape(50))
+              .clip(RoundedCornerShape(50))
+              .clickable { onOpenNfcCenter(null) }
+              .testTag("header_nfc_status_badge"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Nfc,
+              contentDescription = if (nfcIsOn) "NFC On" else "NFC Off",
+              tint = nfcColor,
+              modifier = Modifier.size(15.dp),
+            )
+            Text(
+              text = "NFC",
+              fontFamily = SpaceGroteskFamily,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 11.sp,
+              color = nfcColor,
+            )
+          }
+        }
+
         if (cards.isNotEmpty()) {
           IconButton(
             onClick = { isVerticalFeed = !isVerticalFeed },
@@ -373,6 +412,12 @@ fun VaultHomeScreen(
                           if (flippedCardIds.contains(card.id)) flippedCardIds - card.id
                           else flippedCardIds + card.id
                       },
+                    )
+                    InlineCardAction(
+                      icon = Icons.Rounded.Nfc,
+                      label = "NFC Pay",
+                      tint = if (nfcState == NfcHardwareState.ON) VaultEmerald else CrimsonAlert,
+                      onClick = { onOpenNfcCenter(card.id) },
                     )
                     InlineCardAction(
                       icon = Icons.Rounded.Payment,

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.security.PinHasher
@@ -22,11 +23,13 @@ data class VaultSettingsState(
   val pinHash: String = "",
   val pinSalt: String = "",
   val requireAuthOnReveal: Boolean = true,
-  val autoLockOnBackground: Boolean = false,
+  val autoLockOnBackground: Boolean = true,
   val expiryRemindersEnabled: Boolean = true,
   val expiryLeadDays: Int = 30,
   val themeMode: ThemeMode = ThemeMode.DARK,
   val clipboardClearSeconds: Int = 20,
+  val failedPinAttempts: Int = 0,
+  val pinLockoutUntilMillis: Long = 0L,
 )
 
 class VaultPreferences(private val context: Context) {
@@ -40,6 +43,8 @@ class VaultPreferences(private val context: Context) {
     val EXPIRY_LEAD_DAYS = intPreferencesKey("expiry_lead_days")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val CLIPBOARD_CLEAR_SECONDS = intPreferencesKey("clipboard_clear_seconds")
+    val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+    val PIN_LOCKOUT_UNTIL = longPreferencesKey("pin_lockout_until")
   }
 
   val settingsFlow: Flow<VaultSettingsState> =
@@ -55,11 +60,13 @@ class VaultPreferences(private val context: Context) {
         pinHash = pinHash,
         pinSalt = pinSalt,
         requireAuthOnReveal = prefs[Keys.REQUIRE_AUTH_ON_REVEAL] ?: true,
-        autoLockOnBackground = prefs[Keys.AUTO_LOCK_ON_BACKGROUND] ?: false,
+        autoLockOnBackground = prefs[Keys.AUTO_LOCK_ON_BACKGROUND] ?: true,
         expiryRemindersEnabled = prefs[Keys.EXPIRY_REMINDERS_ENABLED] ?: true,
         expiryLeadDays = prefs[Keys.EXPIRY_LEAD_DAYS] ?: 30,
         themeMode = theme,
         clipboardClearSeconds = prefs[Keys.CLIPBOARD_CLEAR_SECONDS] ?: 20,
+        failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+        pinLockoutUntilMillis = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L,
       )
     }
 
@@ -73,6 +80,8 @@ class VaultPreferences(private val context: Context) {
     context.vaultDataStore.edit { prefs ->
       prefs[Keys.PIN_SALT] = salt
       prefs[Keys.PIN_HASH] = hash
+      prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+      prefs[Keys.PIN_LOCKOUT_UNTIL] = 0L
     }
   }
 
@@ -80,6 +89,30 @@ class VaultPreferences(private val context: Context) {
     context.vaultDataStore.edit { prefs ->
       prefs.remove(Keys.PIN_SALT)
       prefs.remove(Keys.PIN_HASH)
+      prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+      prefs[Keys.PIN_LOCKOUT_UNTIL] = 0L
+    }
+  }
+
+  suspend fun recordFailedPinAttempt(): Long {
+    var lockoutUntil = 0L
+    context.vaultDataStore.edit { prefs ->
+      val attempts = (prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0) + 1
+      if (attempts >= 5) {
+        lockoutUntil = System.currentTimeMillis() + 30_000L
+        prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+        prefs[Keys.PIN_LOCKOUT_UNTIL] = lockoutUntil
+      } else {
+        prefs[Keys.FAILED_PIN_ATTEMPTS] = attempts
+      }
+    }
+    return lockoutUntil
+  }
+
+  suspend fun resetPinFailures() {
+    context.vaultDataStore.edit { prefs ->
+      prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+      prefs[Keys.PIN_LOCKOUT_UNTIL] = 0L
     }
   }
 

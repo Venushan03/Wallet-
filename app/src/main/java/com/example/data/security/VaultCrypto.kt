@@ -46,27 +46,30 @@ object VaultCrypto {
 
   fun encrypt(plaintext: String): String {
     if (plaintext.isEmpty()) return ""
-    val key = getOrCreateKey() ?: return PREFIX_ENC + encodePlainFallback(plaintext)
-    return try {
-      val cipher = Cipher.getInstance(TRANSFORMATION)
-      cipher.init(Cipher.ENCRYPT_MODE, key)
-      val iv = cipher.iv
-      val cipherBytes = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
-      val combined = ByteArray(iv.size + cipherBytes.size)
-      System.arraycopy(iv, 0, combined, 0, iv.size)
-      System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
-      PREFIX_ENC + Base64.encodeToString(combined, Base64.NO_WRAP)
-    } catch (_: Throwable) {
-      PREFIX_ENC + encodePlainFallback(plaintext)
-    }
+    val key =
+      getOrCreateKey()
+        ?: throw IllegalStateException("Hardware AndroidKeyStore unavailable; refusing plaintext storage.")
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    val iv = cipher.iv
+    val cipherBytes = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+    val combined = ByteArray(iv.size + cipherBytes.size)
+    System.arraycopy(iv, 0, combined, 0, iv.size)
+    System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
+    return PREFIX_ENC + Base64.encodeToString(combined, Base64.NO_WRAP)
   }
 
   fun decrypt(payload: String): String {
     if (payload.isEmpty()) return ""
     if (!payload.startsWith(PREFIX_ENC)) return payload
     val raw = payload.removePrefix(PREFIX_ENC)
+    // Legacy compatibility if any record was created under JVM test environment
     if (raw.startsWith("jvm:")) {
-      return decodePlainFallback(raw)
+      return try {
+        String(Base64.decode(raw.removePrefix("jvm:"), Base64.NO_WRAP), StandardCharsets.UTF_8)
+      } catch (_: Throwable) {
+        ""
+      }
     }
     val key = getOrCreateKey() ?: return ""
     return try {
@@ -78,18 +81,6 @@ object VaultCrypto {
       val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
       cipher.init(Cipher.DECRYPT_MODE, key, spec)
       String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
-    } catch (_: Throwable) {
-      ""
-    }
-  }
-
-  private fun encodePlainFallback(text: String): String =
-    "jvm:" + Base64.encodeToString(text.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-
-  private fun decodePlainFallback(encoded: String): String {
-    return try {
-      val bytes = Base64.decode(encoded.removePrefix("jvm:"), Base64.NO_WRAP)
-      String(bytes, StandardCharsets.UTF_8)
     } catch (_: Throwable) {
       ""
     }

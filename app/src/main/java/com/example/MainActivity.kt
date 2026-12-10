@@ -1,10 +1,17 @@
 package com.example
 
+import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -45,10 +52,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -65,11 +74,13 @@ import com.example.data.model.PaymentRecord
 import com.example.data.model.VirtualCard
 import com.example.data.security.BiometricAvailability
 import com.example.data.security.BiometricHelper
+import com.example.nfc.NfcStatusManager
 import com.example.ui.components.CardMintCelebrationOverlay
 import com.example.ui.components.VaultAuthSheet
 import com.example.ui.screens.AddEditCardScreen
 import com.example.ui.screens.CardDetailScreen
 import com.example.ui.screens.ExpiryAlertsScreen
+import com.example.ui.screens.NfcCenterSheet
 import com.example.ui.screens.PaymentsScreen
 import com.example.ui.screens.SecurePaymentSheet
 import com.example.ui.screens.SettingsScreen
@@ -91,6 +102,7 @@ const val ROUTE_CARD_DETAIL = "card_detail/{cardId}"
 private sealed class PendingAuthAction {
   data class RevealCard(val cardId: Long) : PendingAuthAction()
   data class CopySensitive(val label: String, val value: String) : PendingAuthAction()
+  data class ArmNfcTap(val card: VirtualCard) : PendingAuthAction()
   data class AuthorizePayment(
     val card: VirtualCard,
     val merchant: String,
@@ -110,6 +122,11 @@ private data class NavTabItem(
 class MainActivity : FragmentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Prevent screenshots, screen recording, and card previews in Recent Apps
+    window.setFlags(
+      WindowManager.LayoutParams.FLAG_SECURE,
+      WindowManager.LayoutParams.FLAG_SECURE,
+    )
     enableEdgeToEdge()
     val startTab = intent?.getStringExtra("open_tab")
     setContent {
@@ -130,23 +147,35 @@ class MainActivity : FragmentActivity() {
       }
 
       VcwTheme(themeMode = settings.themeMode) {
-        if (!isUnlocked) {
-          VaultLockScreen(
-            settings = settings,
-            authError = authError,
-            onBiometricSuccess = { vaultViewModel.unlockVault() },
-            onVerifyPin = { pin -> vaultViewModel.verifyPinAndUnlock(pin) },
-            onCreatePinAndUnlock = { pin ->
-              vaultViewModel.setVaultPin(pin)
-              vaultViewModel.unlockVault()
-            },
-            onAuthError = { vaultViewModel.setAuthError(it) },
-          )
-        } else {
-          VcwMainShell(
-            viewModel = vaultViewModel,
-            initialTab = startTab,
-          )
+        Box(
+          modifier =
+            Modifier.fillMaxSize().pointerInput(Unit) {
+              awaitPointerEventScope {
+                while (true) {
+                  awaitPointerEvent()
+                  vaultViewModel.onUserInteraction()
+                }
+              }
+            }
+        ) {
+          if (!isUnlocked) {
+            VaultLockScreen(
+              settings = settings,
+              authError = authError,
+              onBiometricSuccess = { vaultViewModel.unlockVault() },
+              onVerifyPin = { pin -> vaultViewModel.verifyPinAndUnlock(pin) },
+              onCreatePinAndUnlock = { pin ->
+                vaultViewModel.setVaultPin(pin)
+                vaultViewModel.unlockVault()
+              },
+              onAuthError = { vaultViewModel.setAuthError(it) },
+            )
+          } else {
+            VcwMainShell(
+              viewModel = vaultViewModel,
+              initialTab = startTab,
+            )
+          }
         }
       }
     }
@@ -170,10 +199,45 @@ private fun VcwMainShell(
   val revealedIds by viewModel.revealedCardIds.collectAsStateWithLifecycle()
   val selectedCardIndex by viewModel.selectedCardIndex.collectAsStateWithLifecycle()
   val mintStyle by viewModel.mintCelebrationStyle.collectAsStateWithLifecycle()
+  val nfcArmedSession by viewModel.nfcArmedSession.collectAsStateWithLifecycle()
+
+  var nfcState by remember { mutableStateOf(NfcStatusManager.getState(context)) }
+  var showNfcSheet by remember { mutableStateOf(false) }
+  var nfcInitialCardId by remember { mutableStateOf<Long?>(null) }
 
   var paymentSheetInitialCardId by remember { mutableStateOf<Long?>(null) }
   var showPaymentSheet by remember { mutableStateOf(false) }
   var pendingAuth by remember { mutableStateOf<PendingAuthAction?>(null) }
+
+  // Live listener for Android NFC ON/OFF state changes + ON_RESUME refresh
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(context, lifecycleOwner) {
+    val receiver =
+      object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+          if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
+            nfcState = NfcStatusManager.getState(context)
+          }
+        }
+      }
+    val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
+    ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        nfcState = NfcStatusManager.getState(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+    onDispose {
+      try {
+        context.unregisterReceiver(receiver)
+      } catch (_: Throwable) {
+      }
+      lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+    }
+  }
 
   LaunchedEffect(initialTab) {
     if (initialTab == "expiry") {
@@ -193,10 +257,20 @@ private fun VcwMainShell(
 
   fun copyWithAutoClear(label: String, secret: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = ClipData.newPlainText(label, secret)
+    val clip =
+      ClipData.newPlainText(label, secret).apply {
+        description.extras =
+          PersistableBundle().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            } else {
+              putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+          }
+      }
     clipboard.setPrimaryClip(clip)
     val clearSeconds = settings.clipboardClearSeconds
-    showMessage("$label copied • Auto-clears in ${clearSeconds}s")
+    showMessage("$label copied (hidden) • Auto-clears in ${clearSeconds}s")
     scope.launch {
       delay(clearSeconds * 1000L)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -320,6 +394,7 @@ private fun VcwMainShell(
                 revealedCardIds = revealedIds,
                 expirySummary = expirySummary,
                 expiryLeadDays = settings.expiryLeadDays,
+                nfcState = nfcState,
                 selectedCardIndex = selectedCardIndex,
                 onSelectCardIndex = { viewModel.setSelectedCardIndex(it) },
                 onAddCard = { navController.navigate(ROUTE_ADD_CARD) },
@@ -329,6 +404,10 @@ private fun VcwMainShell(
                     popUpTo(ROUTE_VAULT) { saveState = true }
                     launchSingleTop = true
                   }
+                },
+                onOpenNfcCenter = { cardId ->
+                  nfcInitialCardId = cardId
+                  showNfcSheet = true
                 },
                 onRequestRevealCard = { card ->
                   if (needsExplicitAuth()) {
@@ -527,6 +606,24 @@ private fun VcwMainShell(
     )
   }
 
+  if (showNfcSheet) {
+    NfcCenterSheet(
+      nfcState = nfcState,
+      cards = cards,
+      initialCardId = nfcInitialCardId,
+      armedSession = nfcArmedSession,
+      onRequestArmCard = { card ->
+        if (needsExplicitAuth()) {
+          pendingAuth = PendingAuthAction.ArmNfcTap(card)
+        } else {
+          viewModel.armCardForNfcTap(card)
+        }
+      },
+      onDisarm = { viewModel.disarmNfcTap() },
+      onDismiss = { showNfcSheet = false },
+    )
+  }
+
   if (showPaymentSheet) {
     SecurePaymentSheet(
       cards = cards,
@@ -564,6 +661,8 @@ private fun VcwMainShell(
           "Reveal Card Credentials" to "Verify identity to unmask card number & CVV for 15 seconds"
         is PendingAuthAction.CopySensitive ->
           "Copy ${authAction.label}" to "Verify identity before copying sensitive card data"
+        is PendingAuthAction.ArmNfcTap ->
+          "Arm NFC Tap-to-Pay" to "Verify identity to enable 30s contactless HCE token for ${authAction.card.nickname}"
         is PendingAuthAction.AuthorizePayment ->
           "Authorize Secure Payment" to "Confirm payment of $${"%.2f".format(authAction.amount)} to ${authAction.merchant}"
       }
@@ -583,6 +682,10 @@ private fun VcwMainShell(
           }
           is PendingAuthAction.CopySensitive -> {
             copyWithAutoClear(action.label, action.value)
+          }
+          is PendingAuthAction.ArmNfcTap -> {
+            viewModel.armCardForNfcTap(action.card)
+            showMessage("NFC Tap-to-Pay armed for 30s")
           }
           is PendingAuthAction.AuthorizePayment -> {
             viewModel.authorizePayment(

@@ -14,6 +14,8 @@ import com.example.data.model.PaymentRecord
 import com.example.data.model.VirtualCard
 import com.example.data.repository.CardRepository
 import com.example.data.security.PinHasher
+import com.example.nfc.ArmedNfcSession
+import com.example.nfc.NfcTapSessionManager
 import com.example.reminders.ExpiryCalculator
 import com.example.reminders.ExpiryNotificationHelper
 import com.example.reminders.ExpiryReminderWorker
@@ -90,6 +92,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = ExpirySummary(),
       )
 
+  val nfcArmedSession: StateFlow<ArmedNfcSession?> = NfcTapSessionManager.armedSession
+
   private val _isUnlocked = MutableStateFlow(false)
   val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
@@ -106,6 +110,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   val authError: StateFlow<String?> = _authError.asStateFlow()
 
   private val revealTimers = mutableMapOf<Long, Job>()
+  private var idleLockJob: Job? = null
+  private var nfcTimeoutJob: Job? = null
 
   init {
     viewModelScope.launch {
@@ -131,14 +137,34 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   fun unlockVault() {
     _authError.value = null
     _isUnlocked.value = true
+    viewModelScope.launch { preferences.resetPinFailures() }
+    resetIdleAutoLock()
   }
 
   fun lockVault() {
     _isUnlocked.value = false
+    idleLockJob?.cancel()
     hideAllCards()
+    disarmNfcTap()
+  }
+
+  fun onUserInteraction() {
+    if (_isUnlocked.value) {
+      resetIdleAutoLock()
+    }
+  }
+
+  private fun resetIdleAutoLock() {
+    idleLockJob?.cancel()
+    idleLockJob =
+      viewModelScope.launch {
+        delay(120_000L) // Auto-lock after 2 minutes of inactivity
+        lockVault()
+      }
   }
 
   fun onAppBackgrounded() {
+    disarmNfcTap()
     if (settings.value.autoLockOnBackground && _isUnlocked.value) {
       lockVault()
     }
@@ -147,12 +173,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   fun verifyPinAndUnlock(pin: String): Boolean {
     val current = settings.value
     if (!current.hasPin) return false
+    val remainingMillis = current.pinLockoutUntilMillis - System.currentTimeMillis()
+    if (remainingMillis > 0L) {
+      val sec = (remainingMillis / 1000L).coerceAtLeast(1L)
+      _authError.value = "Too many wrong attempts. Wait ${sec}s before retrying."
+      return false
+    }
     val ok = PinHasher.verifyPin(pin, current.pinSalt, current.pinHash)
     if (ok) {
-      _authError.value = null
-      _isUnlocked.value = true
+      unlockVault()
     } else {
-      _authError.value = "Incorrect Vault PIN. Please try again."
+      val nextAttempt = current.failedPinAttempts + 1
+      val remainingTries = (5 - nextAttempt).coerceAtLeast(0)
+      _authError.value =
+        if (remainingTries == 0) {
+          "Too many wrong attempts. Locked for 30s."
+        } else {
+          "Incorrect Vault PIN ($remainingTries attempts left)."
+        }
+      viewModelScope.launch { preferences.recordFailedPinAttempt() }
     }
     return ok
   }
@@ -160,7 +199,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   fun verifyPin(pin: String): Boolean {
     val current = settings.value
     if (!current.hasPin) return false
-    return PinHasher.verifyPin(pin, current.pinSalt, current.pinHash)
+    val remainingMillis = current.pinLockoutUntilMillis - System.currentTimeMillis()
+    if (remainingMillis > 0L) return false
+    val ok = PinHasher.verifyPin(pin, current.pinSalt, current.pinHash)
+    viewModelScope.launch {
+      if (ok) preferences.resetPinFailures() else preferences.recordFailedPinAttempt()
+    }
+    return ok
   }
 
   fun setAuthError(message: String?) {
@@ -186,6 +231,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     revealTimers.values.forEach { it.cancel() }
     revealTimers.clear()
     _revealedCardIds.value = emptySet()
+  }
+
+  fun armCardForNfcTap(card: VirtualCard) {
+    if (card.isFrozen || ExpiryCalculator.daysUntilExpiry(card.expiryMonth, card.expiryYear) < 0) {
+      return
+    }
+    NfcTapSessionManager.armCard(card, durationSeconds = 30)
+    nfcTimeoutJob?.cancel()
+    nfcTimeoutJob =
+      viewModelScope.launch {
+        delay(30_000L)
+        NfcTapSessionManager.disarm()
+      }
+  }
+
+  fun disarmNfcTap() {
+    nfcTimeoutJob?.cancel()
+    NfcTapSessionManager.disarm()
   }
 
   fun saveCard(
@@ -248,13 +311,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   fun deleteCard(cardId: Long, onDeleted: () -> Unit = {}) {
     viewModelScope.launch {
       hideCard(cardId)
+      if (nfcArmedSession.value?.cardId == cardId) {
+        disarmNfcTap()
+      }
       repository.deleteCard(cardId)
       onDeleted()
     }
   }
 
   fun toggleCardFrozen(card: VirtualCard) {
-    viewModelScope.launch { repository.setCardFrozen(card.id, !card.isFrozen) }
+    viewModelScope.launch {
+      val nextFrozen = !card.isFrozen
+      if (nextFrozen && nfcArmedSession.value?.cardId == card.id) {
+        disarmNfcTap()
+      }
+      repository.setCardFrozen(card.id, nextFrozen)
+    }
   }
 
   fun toggleCardReminder(card: VirtualCard) {

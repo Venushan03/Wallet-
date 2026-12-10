@@ -13,11 +13,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -42,11 +44,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.VaultSettingsState
 import com.example.data.security.BiometricAvailability
 import com.example.data.security.BiometricHelper
+import com.example.data.security.SecurityAuditHelper
 import com.example.ui.components.PinDotsRow
 import com.example.ui.components.PinKeypad
+import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VaultEmerald
+import com.example.ui.theme.WarmAmber
 
 @Composable
 fun SettingsScreen(
@@ -63,6 +68,7 @@ fun SettingsScreen(
 ) {
   val context = LocalContext.current
   val bioAvailability = remember(context) { BiometricHelper.checkAvailability(context) }
+  val auditReport = remember(context) { SecurityAuditHelper.runAudit(context, flagSecureApplied = true) }
   var showPinDialog by remember { mutableStateOf(false) }
 
   Column(
@@ -78,39 +84,41 @@ fun SettingsScreen(
         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = SpaceGroteskFamily),
       )
       Text(
-        text = "Biometrics, offline encryption & appearance",
+        text = "Anti-hack shields, offline encryption & biometrics",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
 
-    // Offline Security Audit Banner
+    // Tight Security & Offline Verification Panel
     Surface(
       color = MaterialTheme.colorScheme.secondaryContainer,
       shape = RoundedCornerShape(18.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Row(
-        modifier = Modifier.padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.WifiOff,
-          contentDescription = null,
-          tint = VaultEmerald,
-        )
-        Column {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.WifiOff,
+            contentDescription = null,
+            tint = VaultEmerald,
+          )
           Text(
-            text = "100% Offline Privacy Active",
+            text = "Tight Offline Security Shield",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
           )
-          Text(
-            text = "Zero internet permission • Android Keystore AES-256-GCM • Local Room SQLite",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-          )
+        }
+        AuditCheckLine("Zero Internet Access (Blocked at OS Manifest)", auditReport.zeroInternetVerified)
+        AuditCheckLine("Anti-Screenshot & Recents Privacy (FLAG_SECURE)", auditReport.screenCaptureBlocked)
+        AuditCheckLine("Hardware Keystore AES-256-GCM Encryption", auditReport.keystoreActive)
+        AuditCheckLine("Cloud & ADB Backup Disabled", auditReport.backupDisabled)
+        AuditCheckLine("5-Attempt PIN Brute-Force Lockout & Idle Auto-Lock", true)
+        if (auditReport.rootSuspected) {
+          AuditCheckLine("Device Root Indicators Detected — Use Caution", false)
         }
       }
     }
@@ -229,6 +237,26 @@ fun SettingsScreen(
         showPinDialog = false
         onShowFeedback("4-digit Vault PIN saved locally.")
       },
+    )
+  }
+}
+
+@Composable
+private fun AuditCheckLine(label: String, passed: Boolean) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Icon(
+      imageVector = if (passed) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+      contentDescription = null,
+      tint = if (passed) VaultEmerald else WarmAmber,
+      modifier = Modifier.width(16.dp),
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodySmall,
+      color = if (passed) MaterialTheme.colorScheme.onSecondaryContainer else CrimsonAlert,
     )
   }
 }
