@@ -116,7 +116,7 @@ fun AddEditCardScreen(
       if (existingCard != null && existingCard.spendingLimit > 0.0) {
         existingCard.spendingLimit.toInt().toString()
       } else {
-        "2500"
+        "25000"
       }
     )
   }
@@ -407,7 +407,7 @@ fun AddEditCardScreen(
       OutlinedTextField(
         value = limitText,
         onValueChange = { limitText = it.filter { ch -> ch.isDigit() }.take(7) },
-        label = { Text("Monthly Virtual Spending Limit ($)") },
+        label = { Text("Monthly Virtual Spending Limit (Rs.)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         singleLine = true,
         modifier =

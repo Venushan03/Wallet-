@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contactless
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,11 +66,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.model.PaymentRecord
 import com.example.data.model.VirtualCard
 import com.example.nfc.ArmedNfcSession
 import com.example.nfc.NfcHardwareState
+import com.example.nfc.NfcSoundFeedback
 import com.example.nfc.NfcStatusManager
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.theme.CrimsonAlert
@@ -73,6 +81,7 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.VaultEmerald
+import com.example.util.CurrencyFormatter
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.delay
 
@@ -90,6 +99,12 @@ fun NfcCenterSheet(
   initialCardId: Long?,
   armedSession: ArmedNfcSession?,
   onRequestArmCard: (VirtualCard) -> Unit,
+  onCompleteNfcPayment: (
+    card: VirtualCard,
+    merchant: String,
+    amount: Double,
+    onResult: (Result<PaymentRecord>) -> Unit,
+  ) -> Unit,
   onDisarm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -97,6 +112,8 @@ fun NfcCenterSheet(
   val activity = context as? Activity
   var selectedTab by remember { mutableIntStateOf(0) } // 0 = Tap to Pay (HCE), 1 = Read NFC Tag
   var scannedTag by remember { mutableStateOf<ScannedNfcTagInfo?>(null) }
+  var completedNfcReceipt by remember { mutableStateOf<PaymentRecord?>(null) }
+  var nfcError by remember { mutableStateOf<String?>(null) }
 
   val eligibleCards =
     remember(cards) {
@@ -191,7 +208,10 @@ fun NfcCenterSheet(
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 22.dp, vertical = 10.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       val isNfcOn = nfcState == NfcHardwareState.ON
@@ -285,10 +305,76 @@ fun NfcCenterSheet(
       Spacer(modifier = Modifier.height(14.dp))
 
       if (selectedTab == 0) {
-        if (armedSession != null && remainingSec > 0) {
+        if (completedNfcReceipt != null) {
+          val rec = completedNfcReceipt!!
+          Surface(
+            color = VaultEmerald.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(18.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .border(1.dp, VaultEmerald.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+          ) {
+            Column(
+              modifier = Modifier.padding(16.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "NFC Payment Approved",
+                tint = VaultEmerald,
+                modifier = Modifier.size(36.dp),
+              )
+              Text(
+                text = "NFC Payment Approved",
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = SpaceGroteskFamily),
+                color = VaultEmerald,
+              )
+              Text(
+                text = CurrencyFormatter.formatLkr(rec.amount),
+                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMonoFamily),
+              )
+              Text(
+                text = "${rec.merchantName} • ${rec.cardNickname} (••${rec.cardLast4})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = rec.tokenPreview,
+                fontFamily = JetBrainsMonoFamily,
+                style = MaterialTheme.typography.labelSmall,
+                color = ElectricCyan,
+              )
+            }
+          }
+          Spacer(modifier = Modifier.height(12.dp))
+          Button(
+            onClick = { completedNfcReceipt = null },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Text("Start Another NFC Tap")
+          }
+        } else if (armedSession != null && remainingSec > 0) {
+          val armedCard = cards.firstOrNull { it.id == armedSession.cardId }
           ArmedNfcWavesPanel(
             session = armedSession,
+            armedCard = armedCard,
             remainingSec = remainingSec,
+            nfcError = nfcError,
+            onClearError = { nfcError = null },
+            onCompleteNfcPayment = { card, merchant, amount ->
+              onCompleteNfcPayment(card, merchant, amount) { res ->
+                res
+                  .onSuccess { record ->
+                    nfcError = null
+                    completedNfcReceipt = record
+                  }
+                  .onFailure { err ->
+                    nfcError = err.message ?: "NFC payment denied."
+                  }
+              }
+            },
             onDisarm = onDisarm,
           )
         } else {
@@ -421,6 +507,41 @@ fun NfcCenterSheet(
       }
 
       Spacer(modifier = Modifier.height(14.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = { NfcSoundFeedback.playSuccessSound() },
+          modifier = Modifier.weight(1f).height(42.dp).testTag("test_nfc_success_sound"),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.VolumeUp,
+            contentDescription = null,
+            tint = VaultEmerald,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Success Sound", style = MaterialTheme.typography.labelSmall)
+        }
+        OutlinedButton(
+          onClick = { NfcSoundFeedback.playDeniedSound() },
+          modifier = Modifier.weight(1f).height(42.dp).testTag("test_nfc_denied_sound"),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.VolumeUp,
+            contentDescription = null,
+            tint = CrimsonAlert,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Denied Sound", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+
+      Spacer(modifier = Modifier.height(10.dp))
       OutlinedButton(
         onClick = onDismiss,
         modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -436,7 +557,11 @@ fun NfcCenterSheet(
 @Composable
 private fun ArmedNfcWavesPanel(
   session: ArmedNfcSession,
+  armedCard: VirtualCard?,
   remainingSec: Int,
+  nfcError: String?,
+  onClearError: () -> Unit,
+  onCompleteNfcPayment: (card: VirtualCard, merchant: String, amount: Double) -> Unit,
   onDisarm: () -> Unit,
 ) {
   val infinite = rememberInfiniteTransition(label = "nfc_armed_wave")
@@ -448,12 +573,15 @@ private fun ArmedNfcWavesPanel(
       label = "wave_alpha",
     )
 
+  var merchantInput by remember { mutableStateOf("Contactless POS Terminal") }
+  var amountInput by remember { mutableStateOf("") }
+
   Column(
     modifier = Modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    Box(modifier = Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-      Canvas(modifier = Modifier.size(120.dp)) {
+    Box(modifier = Modifier.size(110.dp), contentAlignment = Alignment.Center) {
+      Canvas(modifier = Modifier.size(110.dp)) {
         drawCircle(
           color = VaultEmerald.copy(alpha = (1f - wave) * 0.65f),
           radius = (size.minDimension / 2f) * wave,
@@ -468,20 +596,20 @@ private fun ArmedNfcWavesPanel(
       Surface(
         color = VaultEmerald.copy(alpha = 0.18f),
         shape = CircleShape,
-        modifier = Modifier.size(68.dp),
+        modifier = Modifier.size(64.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = Icons.Rounded.Contactless,
             contentDescription = "NFC Armed",
             tint = VaultEmerald,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(34.dp),
           )
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
     Text(
       text = "NFC Armed • ${remainingSec}s remaining",
       style = MaterialTheme.typography.titleMedium.copy(fontFamily = SpaceGroteskFamily),
@@ -491,7 +619,7 @@ private fun ArmedNfcWavesPanel(
       text = "${session.cardNickname} (••${session.cardLast4})",
       style = MaterialTheme.typography.bodyMedium,
     )
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(4.dp))
     Text(
       text = "Token: ${session.singleUseToken}",
       fontFamily = JetBrainsMonoFamily,
@@ -499,7 +627,7 @@ private fun ArmedNfcWavesPanel(
       color = ElectricCyan,
     )
     if (session.tapDetectedCount > 0) {
-      Spacer(modifier = Modifier.height(6.dp))
+      Spacer(modifier = Modifier.height(4.dp))
       Text(
         text = "Terminal APDU exchange completed (${session.tapDetectedCount}x)",
         style = MaterialTheme.typography.labelMedium,
@@ -507,11 +635,78 @@ private fun ArmedNfcWavesPanel(
       )
     }
 
-    Spacer(modifier = Modifier.height(14.dp))
+    if (!nfcError.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = nfcError,
+          modifier = Modifier.padding(10.dp),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+          textAlign = TextAlign.Center,
+        )
+      }
+    }
+
+    if (armedCard != null) {
+      Spacer(modifier = Modifier.height(10.dp))
+      OutlinedTextField(
+        value = merchantInput,
+        onValueChange = {
+          merchantInput = it.take(36)
+          onClearError()
+        },
+        label = { Text("NFC Terminal / Merchant") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("nfc_merchant_input"),
+        shape = RoundedCornerShape(12.dp),
+      )
+      Spacer(modifier = Modifier.height(8.dp))
+      OutlinedTextField(
+        value = amountInput,
+        onValueChange = { raw ->
+          val filtered = raw.filter { it.isDigit() || it == '.' }
+          if (filtered.count { it == '.' } <= 1) {
+            amountInput = filtered
+            onClearError()
+          }
+        },
+        label = { Text("NFC Payment Amount (Rs.)") },
+        placeholder = { Text("1250.00") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFamily),
+        modifier = Modifier.fillMaxWidth().testTag("nfc_amount_input"),
+        shape = RoundedCornerShape(12.dp),
+      )
+      Spacer(modifier = Modifier.height(10.dp))
+      Button(
+        onClick = {
+          val parsed = amountInput.toDoubleOrNull()
+          if (parsed == null || parsed <= 0.0 || merchantInput.isBlank()) {
+            NfcSoundFeedback.playDeniedSound()
+          } else {
+            onCompleteNfcPayment(armedCard, merchantInput, parsed)
+          }
+        },
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("complete_nfc_payment_button"),
+        shape = RoundedCornerShape(14.dp),
+      ) {
+        Icon(imageVector = Icons.Rounded.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("Confirm & Log NFC Payment (Rs.)")
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
     Button(
       onClick = onDisarm,
       colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
-      modifier = Modifier.fillMaxWidth().height(48.dp).testTag("disarm_nfc_button"),
+      modifier = Modifier.fillMaxWidth().height(46.dp).testTag("disarm_nfc_button"),
       shape = RoundedCornerShape(14.dp),
     ) {
       Text("Disarm NFC Session", fontWeight = FontWeight.Bold)

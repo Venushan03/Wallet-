@@ -88,6 +88,7 @@ import com.example.ui.screens.VaultHomeScreen
 import com.example.ui.screens.VaultLockScreen
 import com.example.ui.theme.VcwTheme
 import com.example.ui.viewmodel.VaultViewModel
+import com.example.util.CurrencyFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -108,6 +109,7 @@ private sealed class PendingAuthAction {
     val merchant: String,
     val amount: Double,
     val category: String,
+    val paymentChannel: String = "Virtual Card Pay",
     val onResult: (Result<PaymentRecord>) -> Unit,
   ) : PendingAuthAction()
 }
@@ -198,6 +200,7 @@ private fun VcwMainShell(
   val expirySummary by viewModel.expirySummary.collectAsStateWithLifecycle()
   val revealedIds by viewModel.revealedCardIds.collectAsStateWithLifecycle()
   val selectedCardIndex by viewModel.selectedCardIndex.collectAsStateWithLifecycle()
+  val pendingScrollCardId by viewModel.pendingScrollCardId.collectAsStateWithLifecycle()
   val mintStyle by viewModel.mintCelebrationStyle.collectAsStateWithLifecycle()
   val nfcArmedSession by viewModel.nfcArmedSession.collectAsStateWithLifecycle()
 
@@ -396,6 +399,8 @@ private fun VcwMainShell(
                 expiryLeadDays = settings.expiryLeadDays,
                 nfcState = nfcState,
                 selectedCardIndex = selectedCardIndex,
+                pendingScrollCardId = pendingScrollCardId,
+                onClearPendingScroll = { viewModel.clearPendingScrollCardId() },
                 onSelectCardIndex = { viewModel.setSelectedCardIndex(it) },
                 onAddCard = { navController.navigate(ROUTE_ADD_CARD) },
                 onOpenCardDetail = { id -> navController.navigate("card_detail/$id") },
@@ -428,6 +433,14 @@ private fun VcwMainShell(
                 onToggleFreeze = { card ->
                   viewModel.toggleCardFrozen(card)
                   showMessage(if (card.isFrozen) "${card.nickname} unfrozen" else "${card.nickname} frozen")
+                },
+                onTogglePin = { card ->
+                  val willPin = !card.isPinned
+                  viewModel.toggleCardPin(card)
+                  showMessage(
+                    if (willPin) "${card.nickname} pinned to first position"
+                    else "${card.nickname} unpinned"
+                  )
                 },
                 onStartSecurePayment = { card ->
                   paymentSheetInitialCardId = card.id
@@ -530,6 +543,7 @@ private fun VcwMainShell(
                       notes = notes,
                       existingSpent = card!!.spentAmount,
                       existingFrozen = card!!.isFrozen,
+                      existingPinnedAt = card!!.pinnedAt,
                       existingCreatedAt = card!!.createdAt,
                     ) {
                       showMessage("Card updated")
@@ -587,6 +601,11 @@ private fun VcwMainShell(
                   }
                 },
                 onToggleFreeze = { viewModel.toggleCardFrozen(it) },
+                onTogglePin = { target ->
+                  val willPin = !target.isPinned
+                  viewModel.toggleCardPin(target)
+                  showMessage(if (willPin) "${target.nickname} pinned to top" else "${target.nickname} unpinned")
+                },
                 onToggleReminder = { viewModel.toggleCardReminder(it) },
                 onPayWithCard = { target ->
                   paymentSheetInitialCardId = target.id
@@ -618,6 +637,20 @@ private fun VcwMainShell(
         } else {
           viewModel.armCardForNfcTap(card)
         }
+      },
+      onCompleteNfcPayment = { card, merchant, amount, onResult ->
+        viewModel.authorizePayment(
+          card = card,
+          merchantName = merchant,
+          amount = amount,
+          category = "Contactless NFC",
+          authMethod = if (settings.biometricEnabled) "Biometric NFC" else "Vault NFC",
+          paymentChannel = "NFC Tap-to-Pay",
+          onResult = { res ->
+            res.onSuccess { viewModel.disarmNfcTap() }
+            onResult(res)
+          },
+        )
       },
       onDisarm = { viewModel.disarmNfcTap() },
       onDismiss = { showNfcSheet = false },
@@ -664,7 +697,8 @@ private fun VcwMainShell(
         is PendingAuthAction.ArmNfcTap ->
           "Arm NFC Tap-to-Pay" to "Verify identity to enable 30s contactless HCE token for ${authAction.card.nickname}"
         is PendingAuthAction.AuthorizePayment ->
-          "Authorize Secure Payment" to "Confirm payment of $${"%.2f".format(authAction.amount)} to ${authAction.merchant}"
+          "Authorize Secure Payment" to
+            "Confirm payment of ${CurrencyFormatter.formatLkr(authAction.amount)} to ${authAction.merchant}"
       }
     VaultAuthSheet(
       title = title,
@@ -694,6 +728,7 @@ private fun VcwMainShell(
               amount = action.amount,
               category = action.category,
               authMethod = method,
+              paymentChannel = action.paymentChannel,
               onResult = action.onResult,
             )
           }

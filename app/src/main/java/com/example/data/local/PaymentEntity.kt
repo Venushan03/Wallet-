@@ -13,6 +13,7 @@ data class PaymentEntity(
   val amount: Double,
   val category: String,
   val authMethod: String,
+  val paymentChannel: String = "Virtual Card Pay",
   val tokenPreview: String,
   val timestamp: Long,
 )

@@ -9,10 +9,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface VaultDao {
-  @Query("SELECT * FROM virtual_cards ORDER BY createdAt ASC")
+  @Query(
+    "SELECT * FROM virtual_cards ORDER BY (CASE WHEN pinnedAt > 0 THEN 0 ELSE 1 END) ASC, pinnedAt DESC, createdAt ASC"
+  )
   fun observeAllCards(): Flow<List<CardEntity>>
 
-  @Query("SELECT * FROM virtual_cards ORDER BY createdAt ASC")
+  @Query(
+    "SELECT * FROM virtual_cards ORDER BY (CASE WHEN pinnedAt > 0 THEN 0 ELSE 1 END) ASC, pinnedAt DESC, createdAt ASC"
+  )
   suspend fun getAllCardsOnce(): List<CardEntity>
 
   @Query("SELECT * FROM virtual_cards WHERE id = :id")
@@ -35,6 +39,9 @@ interface VaultDao {
 
   @Query("UPDATE virtual_cards SET reminderEnabled = :enabled WHERE id = :id")
   suspend fun setReminderEnabled(id: Long, enabled: Boolean)
+
+  @Query("UPDATE virtual_cards SET pinnedAt = :pinnedAt WHERE id = :id")
+  suspend fun setCardPinnedAt(id: Long, pinnedAt: Long)
 
   @Query("UPDATE virtual_cards SET spentAmount = spentAmount + :amount WHERE id = :id")
   suspend fun addCardSpend(id: Long, amount: Double)

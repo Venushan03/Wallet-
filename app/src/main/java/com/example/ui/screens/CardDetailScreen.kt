@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -55,10 +56,11 @@ import com.example.data.model.PaymentRecord
 import com.example.data.model.VirtualCard
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.components.VirtualCard3D
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.VaultEmerald
-import java.text.NumberFormat
+import com.example.util.CurrencyFormatter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,12 +79,12 @@ fun CardDetailScreen(
   onCopyNumber: (VirtualCard) -> Unit,
   onCopyCvv: (VirtualCard) -> Unit,
   onToggleFreeze: (VirtualCard) -> Unit,
+  onTogglePin: (VirtualCard) -> Unit,
   onToggleReminder: (VirtualCard) -> Unit,
   onPayWithCard: (VirtualCard) -> Unit,
 ) {
   var isFlipped by remember { mutableStateOf(false) }
   var showDeleteDialog by remember { mutableStateOf(false) }
-  val currency = remember { NumberFormat.getCurrencyInstance(Locale.US) }
   val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
 
   Scaffold(
@@ -251,7 +253,7 @@ fun CardDetailScreen(
             ) {
               Text("Virtual Spending Limit", style = MaterialTheme.typography.titleSmall)
               Text(
-                text = "${currency.format(card.spentAmount)} / ${currency.format(card.spendingLimit)}",
+                text = "${CurrencyFormatter.formatLkr(card.spentAmount)} / ${CurrencyFormatter.formatLkr(card.spendingLimit)}",
                 fontFamily = JetBrainsMonoFamily,
                 style = MaterialTheme.typography.labelMedium,
               )
@@ -265,7 +267,7 @@ fun CardDetailScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-              text = "Remaining balance: ${currency.format(card.remainingLimit)}",
+              text = "Remaining balance: ${CurrencyFormatter.formatLkr(card.remainingLimit)}",
               style = MaterialTheme.typography.bodySmall,
               color = VaultEmerald,
             )
@@ -282,6 +284,33 @@ fun CardDetailScreen(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(imageVector = Icons.Rounded.PushPin, contentDescription = null, tint = ElectricCyan)
+              Column {
+                Text("Pin Card to First Slot", style = MaterialTheme.typography.titleSmall)
+                Text(
+                  text = "Last pinned card appears first at the top of your wallet",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Switch(
+              checked = card.isPinned,
+              onCheckedChange = { onTogglePin(card) },
+              modifier = Modifier.testTag("detail_pin_switch"),
+            )
+          }
+
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,13 +407,13 @@ fun CardDetailScreen(
                 Column(modifier = Modifier.weight(1f)) {
                   Text(payment.merchantName, style = MaterialTheme.typography.titleSmall)
                   Text(
-                    text = "${dateFmt.format(Date(payment.timestamp))} • ${payment.tokenPreview}",
+                    text = "${payment.paymentChannel} • ${dateFmt.format(Date(payment.timestamp))} • ${payment.tokenPreview}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
                 Text(
-                  text = currency.format(payment.amount),
+                  text = CurrencyFormatter.formatLkr(payment.amount),
                   fontFamily = JetBrainsMonoFamily,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.primary,

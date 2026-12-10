@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -55,10 +58,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +67,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +81,7 @@ import com.example.data.model.VirtualCard
 import com.example.nfc.NfcHardwareState
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.components.CardDeckCarousel
+import com.example.ui.components.CardTiltGestureMode
 import com.example.ui.components.VirtualCard3D
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.ElectricCyan
@@ -86,8 +90,7 @@ import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.ExpirySummary
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.util.CurrencyFormatter
 
 @Composable
 fun VaultHomeScreen(
@@ -97,6 +100,8 @@ fun VaultHomeScreen(
   expiryLeadDays: Int,
   nfcState: NfcHardwareState,
   selectedCardIndex: Int,
+  pendingScrollCardId: Long?,
+  onClearPendingScroll: () -> Unit,
   onSelectCardIndex: (Int) -> Unit,
   onAddCard: () -> Unit,
   onOpenCardDetail: (Long) -> Unit,
@@ -106,26 +111,29 @@ fun VaultHomeScreen(
   onHideCard: (Long) -> Unit,
   onCopyCardNumber: (VirtualCard) -> Unit,
   onToggleFreeze: (VirtualCard) -> Unit,
+  onTogglePin: (VirtualCard) -> Unit,
   onStartSecurePayment: (VirtualCard) -> Unit,
   onLockVault: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  // Default to vertical 3D stack so all added cards appear one below another on the front screen
+  // Default to vertical 3D stack so all added cards appear one below another starting from first card
   var isVerticalFeed by remember { mutableStateOf(true) }
   var flippedCardIds by remember { mutableStateOf(emptySet<Long>()) }
-  val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.US) }
   val listState = rememberLazyListState()
-  var previousCount by rememberSaveable { mutableIntStateOf(cards.size) }
 
-  LaunchedEffect(cards.size) {
-    if (cards.size > previousCount && cards.isNotEmpty()) {
-      listState.animateScrollToItem(cards.lastIndex)
+  LaunchedEffect(pendingScrollCardId, cards, isVerticalFeed) {
+    if (isVerticalFeed && pendingScrollCardId != null && cards.isNotEmpty()) {
+      val targetIdx = cards.indexOfFirst { it.id == pendingScrollCardId }
+      if (targetIdx >= 0) {
+        listState.animateScrollToItem(targetIdx)
+        onSelectCardIndex(targetIdx)
+      }
+      onClearPendingScroll()
     }
-    previousCount = cards.size
   }
 
   Column(modifier = modifier.fillMaxSize()) {
-    // Top Brand Header: Virtual Card Wallet + VCW + Offline Badge
+    // Top Brand Header: App Logo + "Virtual Card" + Offline & NFC Status
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -136,23 +144,16 @@ fun VaultHomeScreen(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.weight(1f),
       ) {
-        Box(
+        Image(
+          painter = painterResource(R.drawable.vcw_launcher_foreground_1796829484588),
+          contentDescription = "VCW App Logo",
+          contentScale = ContentScale.Crop,
           modifier =
-            Modifier.size(40.dp)
-              .background(
-                Brush.linearGradient(listOf(ElectricCyan, VaultEmerald)),
-                shape = RoundedCornerShape(12.dp),
-              ),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "VCW",
-            fontFamily = SpaceGroteskFamily,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 12.sp,
-            color = Color(0xFF06101C),
-          )
-        }
+            Modifier.size(42.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .border(1.2.dp, ElectricCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+              .testTag("header_app_logo"),
+        )
         Column {
           Text(
             text = stringResource(R.string.app_full_name),
@@ -175,9 +176,11 @@ fun VaultHomeScreen(
               modifier = Modifier.size(12.dp),
             )
             Text(
-              text = "Offline Encrypted Vault • ${cards.size} cards",
+              text = "VCW Offline Vault • ${cards.size} cards",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -341,14 +344,45 @@ fun VaultHomeScreen(
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text(
-                    text = "Card ${index + 1} • ${card.nickname}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f),
-                  )
+                  ) {
+                    if (card.isPinned) {
+                      Surface(
+                        color = ElectricCyan.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(50),
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(11.dp),
+                          )
+                          Text(
+                            text = "PINNED",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ElectricCyan,
+                          )
+                        }
+                      }
+                    }
+                    Text(
+                      text = "Card ${index + 1} • ${card.nickname}",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onBackground,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  Spacer(modifier = Modifier.width(8.dp))
                   Surface(
                     color =
                       when (expiryStatus) {
@@ -382,17 +416,22 @@ fun VaultHomeScreen(
                       if (flippedCardIds.contains(card.id)) flippedCardIds - card.id
                       else flippedCardIds + card.id
                   },
+                  tiltGestureMode = CardTiltGestureMode.HORIZONTAL_ONLY,
                 )
 
-                // Compact Quick Actions Row directly under each 3D card
+                // Horizontally scrollable quick actions row so every option is easily reachable
                 Surface(
                   color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
                   shape = RoundedCornerShape(16.dp),
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("card_actions_row_${card.id}"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
                     InlineCardAction(
@@ -426,6 +465,12 @@ fun VaultHomeScreen(
                       onClick = { onStartSecurePayment(card) },
                     )
                     InlineCardAction(
+                      icon = Icons.Rounded.PushPin,
+                      label = if (card.isPinned) "Unpin" else "Pin",
+                      tint = if (card.isPinned) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                      onClick = { onTogglePin(card) },
+                    )
+                    InlineCardAction(
                       icon = Icons.Rounded.AcUnit,
                       label = if (card.isFrozen) "Unfreeze" else "Freeze",
                       tint = if (card.isFrozen) WarmAmber else MaterialTheme.colorScheme.tertiary,
@@ -443,12 +488,24 @@ fun VaultHomeScreen(
             }
           }
         } else {
-          // Optional Horizontal 3D Carousel View
+          // Horizontal 3D Carousel View
           val safeInitial = selectedCardIndex.coerceIn(0, (cards.size - 1).coerceAtLeast(0))
           val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { cards.size })
 
-          LaunchedEffect(pagerState.currentPage) {
-            onSelectCardIndex(pagerState.currentPage)
+          LaunchedEffect(pagerState.currentPage, cards.size) {
+            if (cards.isNotEmpty()) {
+              onSelectCardIndex(pagerState.currentPage.coerceIn(0, cards.lastIndex))
+            }
+          }
+
+          LaunchedEffect(pendingScrollCardId, cards) {
+            if (pendingScrollCardId != null && cards.isNotEmpty()) {
+              val targetIdx = cards.indexOfFirst { it.id == pendingScrollCardId }
+              if (targetIdx >= 0) {
+                pagerState.animateScrollToPage(targetIdx)
+              }
+              onClearPendingScroll()
+            }
           }
 
           val activeCard = cards[pagerState.currentPage.coerceIn(0, cards.lastIndex)]
@@ -474,10 +531,13 @@ fun VaultHomeScreen(
               },
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .horizontalScroll(rememberScrollState())
+                  .padding(horizontal = 20.dp),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               QuickActionTile(
@@ -487,7 +547,7 @@ fun VaultHomeScreen(
                 onClick = {
                   if (isRevealed) onHideCard(activeCard.id) else onRequestRevealCard(activeCard)
                 },
-                modifier = Modifier.weight(1f).testTag("action_reveal_button"),
+                modifier = Modifier.width(82.dp).testTag("action_reveal_button"),
               )
               QuickActionTile(
                 icon = Icons.Rounded.Flip,
@@ -498,25 +558,39 @@ fun VaultHomeScreen(
                     if (flippedCardIds.contains(activeCard.id)) flippedCardIds - activeCard.id
                     else flippedCardIds + activeCard.id
                 },
-                modifier = Modifier.weight(1f).testTag("action_flip_button"),
+                modifier = Modifier.width(82.dp).testTag("action_flip_button"),
+              )
+              QuickActionTile(
+                icon = Icons.Rounded.Nfc,
+                label = "NFC Pay",
+                accent = if (nfcState == NfcHardwareState.ON) VaultEmerald else CrimsonAlert,
+                onClick = { onOpenNfcCenter(activeCard.id) },
+                modifier = Modifier.width(82.dp).testTag("action_nfc_button"),
               )
               QuickActionTile(
                 icon = Icons.Rounded.Payment,
                 label = "Pay",
                 accent = VaultEmerald,
                 onClick = { onStartSecurePayment(activeCard) },
-                modifier = Modifier.weight(1f).testTag("action_pay_button"),
+                modifier = Modifier.width(82.dp).testTag("action_pay_button"),
+              )
+              QuickActionTile(
+                icon = Icons.Rounded.PushPin,
+                label = if (activeCard.isPinned) "Unpin" else "Pin",
+                accent = if (activeCard.isPinned) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = { onTogglePin(activeCard) },
+                modifier = Modifier.width(82.dp).testTag("action_pin_button"),
               )
               QuickActionTile(
                 icon = Icons.Rounded.AcUnit,
                 label = if (activeCard.isFrozen) "Unfreeze" else "Freeze",
                 accent = if (activeCard.isFrozen) WarmAmber else MaterialTheme.colorScheme.tertiary,
                 onClick = { onToggleFreeze(activeCard) },
-                modifier = Modifier.weight(1f).testTag("action_freeze_button"),
+                modifier = Modifier.width(82.dp).testTag("action_freeze_button"),
               )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Card(
               colors =
@@ -579,7 +653,7 @@ fun VaultHomeScreen(
                     )
                     Text(
                       text =
-                        "${currencyFormat.format(activeCard.spentAmount)} / ${currencyFormat.format(activeCard.spendingLimit)}",
+                        "${CurrencyFormatter.formatLkr(activeCard.spentAmount)} / ${CurrencyFormatter.formatLkr(activeCard.spendingLimit)}",
                       style =
                         MaterialTheme.typography.labelMedium.copy(
                           fontFamily = JetBrainsMonoFamily,

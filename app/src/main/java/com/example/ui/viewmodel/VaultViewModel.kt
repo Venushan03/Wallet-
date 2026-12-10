@@ -15,6 +15,7 @@ import com.example.data.model.VirtualCard
 import com.example.data.repository.CardRepository
 import com.example.data.security.PinHasher
 import com.example.nfc.ArmedNfcSession
+import com.example.nfc.NfcSoundFeedback
 import com.example.nfc.NfcTapSessionManager
 import com.example.reminders.ExpiryCalculator
 import com.example.reminders.ExpiryNotificationHelper
@@ -103,6 +104,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
   private val _selectedCardIndex = MutableStateFlow(0)
   val selectedCardIndex: StateFlow<Int> = _selectedCardIndex.asStateFlow()
 
+  private val _pendingScrollCardId = MutableStateFlow<Long?>(null)
+  val pendingScrollCardId: StateFlow<Long?> = _pendingScrollCardId.asStateFlow()
+
   private val _mintCelebrationStyle = MutableStateFlow<CardStyle?>(null)
   val mintCelebrationStyle: StateFlow<CardStyle?> = _mintCelebrationStyle.asStateFlow()
 
@@ -134,8 +138,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     _selectedCardIndex.value = index.coerceAtLeast(0)
   }
 
+  fun clearPendingScrollCardId() {
+    _pendingScrollCardId.value = null
+  }
+
   fun unlockVault() {
     _authError.value = null
+    _selectedCardIndex.value = 0 // Always start from first card on app open/unlock
     _isUnlocked.value = true
     viewModelScope.launch { preferences.resetPinFailures() }
     resetIdleAutoLock()
@@ -158,7 +167,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     idleLockJob?.cancel()
     idleLockJob =
       viewModelScope.launch {
-        delay(120_000L) // Auto-lock after 2 minutes of inactivity
+        delay(120_000L)
         lockVault()
       }
   }
@@ -235,6 +244,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
   fun armCardForNfcTap(card: VirtualCard) {
     if (card.isFrozen || ExpiryCalculator.daysUntilExpiry(card.expiryMonth, card.expiryYear) < 0) {
+      NfcSoundFeedback.playDeniedSound()
       return
     }
     NfcTapSessionManager.armCard(card, durationSeconds = 30)
@@ -267,6 +277,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     notes: String,
     existingSpent: Double = 0.0,
     existingFrozen: Boolean = false,
+    existingPinnedAt: Long = 0L,
     existingCreatedAt: Long = System.currentTimeMillis(),
     onSaved: (Long) -> Unit,
   ) {
@@ -288,6 +299,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
           isFrozen = existingFrozen,
           reminderEnabled = reminderEnabled,
           notes = notes,
+          pinnedAt = existingPinnedAt,
           createdAt = existingCreatedAt,
         )
       val savedId =
@@ -297,6 +309,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         } else {
           val newId = repository.addCard(card)
           _selectedCardIndex.value = cards.value.size
+          _pendingScrollCardId.value = newId
           _mintCelebrationStyle.value = style
           newId
         }
@@ -329,6 +342,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun toggleCardPin(card: VirtualCard) {
+    viewModelScope.launch {
+      val willPin = !card.isPinned
+      repository.setCardPinned(card.id, willPin)
+      if (willPin) {
+        _selectedCardIndex.value = 0
+        _pendingScrollCardId.value = card.id
+      }
+    }
+  }
+
   fun toggleCardReminder(card: VirtualCard) {
     viewModelScope.launch { repository.setCardReminderEnabled(card.id, !card.reminderEnabled) }
   }
@@ -339,6 +363,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     amount: Double,
     category: String,
     authMethod: String,
+    paymentChannel: String = "Virtual Card Pay",
     onResult: (Result<PaymentRecord>) -> Unit,
   ) {
     viewModelScope.launch {
@@ -349,7 +374,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
           amount = amount,
           category = category,
           authMethod = authMethod,
+          paymentChannel = paymentChannel,
         )
+      result
+        .onSuccess { NfcSoundFeedback.playSuccessSound() }
+        .onFailure { NfcSoundFeedback.playDeniedSound() }
       onResult(result)
     }
   }

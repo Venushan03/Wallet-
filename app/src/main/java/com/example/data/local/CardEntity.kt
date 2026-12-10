@@ -20,5 +20,6 @@ data class CardEntity(
   val isFrozen: Boolean,
   val reminderEnabled: Boolean,
   val encryptedNotes: String,
+  val pinnedAt: Long = 0L,
   val createdAt: Long,
 )

@@ -16,8 +16,11 @@ data class VirtualCard(
   val isFrozen: Boolean,
   val reminderEnabled: Boolean,
   val notes: String = "",
+  val pinnedAt: Long = 0L,
   val createdAt: Long = System.currentTimeMillis(),
 ) {
+  val isPinned: Boolean
+    get() = pinnedAt > 0L
   val digitsOnly: String
     get() = cardNumber.filter { it.isDigit() }
 

@@ -51,12 +51,17 @@ class CardRepository(private val dao: VaultDao) {
     dao.setReminderEnabled(cardId, enabled)
   }
 
+  suspend fun setCardPinned(cardId: Long, pinned: Boolean) {
+    dao.setCardPinnedAt(cardId, if (pinned) System.currentTimeMillis() else 0L)
+  }
+
   suspend fun authorizeOfflinePayment(
     card: VirtualCard,
     merchantName: String,
     amount: Double,
     category: String,
     authMethod: String,
+    paymentChannel: String = "Virtual Card Pay",
   ): Result<PaymentRecord> {
     if (card.isFrozen) {
       return Result.failure(IllegalStateException("Card is frozen. Unfreeze it before paying."))
@@ -71,7 +76,9 @@ class CardRepository(private val dao: VaultDao) {
       return Result.failure(IllegalStateException("Amount exceeds remaining card spending limit."))
     }
 
-    val token = generateOfflineToken(card.last4)
+    val token =
+      if (paymentChannel.startsWith("NFC")) generateNfcToken(card.last4)
+      else generateOfflineToken(card.last4)
     val entity =
       PaymentEntity(
         cardId = card.id,
@@ -81,6 +88,7 @@ class CardRepository(private val dao: VaultDao) {
         amount = amount,
         category = category,
         authMethod = authMethod,
+        paymentChannel = paymentChannel,
         tokenPreview = token,
         timestamp = System.currentTimeMillis(),
       )
@@ -93,6 +101,12 @@ class CardRepository(private val dao: VaultDao) {
     val random = SecureRandom()
     val hex = (1..6).joinToString("") { "%X".format(random.nextInt(16)) }
     return "VCW-$last4-$hex"
+  }
+
+  private fun generateNfcToken(last4: String): String {
+    val random = SecureRandom()
+    val hex = (1..6).joinToString("") { "%X".format(random.nextInt(16)) }
+    return "VCW-NFC-$last4-$hex"
   }
 
   companion object {
@@ -154,6 +168,7 @@ private fun CardEntity.toDomain(): VirtualCard {
     isFrozen = isFrozen,
     reminderEnabled = reminderEnabled,
     notes = VaultCrypto.decrypt(encryptedNotes),
+    pinnedAt = pinnedAt,
     createdAt = createdAt,
   )
 }
@@ -175,6 +190,7 @@ private fun VirtualCard.toEntity(): CardEntity {
     isFrozen = isFrozen,
     reminderEnabled = reminderEnabled,
     encryptedNotes = VaultCrypto.encrypt(notes.trim()),
+    pinnedAt = pinnedAt,
     createdAt = createdAt,
   )
 }
@@ -189,6 +205,7 @@ private fun PaymentEntity.toDomain(): PaymentRecord {
     amount = amount,
     category = category,
     authMethod = authMethod,
+    paymentChannel = paymentChannel,
     tokenPreview = tokenPreview,
     timestamp = timestamp,
   )

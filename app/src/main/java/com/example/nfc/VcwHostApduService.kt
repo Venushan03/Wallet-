@@ -8,10 +8,15 @@ class VcwHostApduService : HostApduService() {
 
   override fun processCommandApdu(commandApdu: ByteArray?, extras: Bundle?): ByteArray {
     if (commandApdu == null || commandApdu.size < 4) {
+      NfcSoundFeedback.playDeniedSound()
       return SW_WRONG_LENGTH
     }
 
-    val session = NfcTapSessionManager.getValidArmedSession() ?: return SW_CONDITIONS_NOT_SATISFIED
+    val session = NfcTapSessionManager.getValidArmedSession()
+    if (session == null) {
+      NfcSoundFeedback.playDeniedSound()
+      return SW_CONDITIONS_NOT_SATISFIED
+    }
 
     // Respond only to SELECT AID commands when the user has explicitly armed a card
     val isSelectApdu =
@@ -21,15 +26,17 @@ class VcwHostApduService : HostApduService() {
 
     return if (isSelectApdu) {
       NfcTapSessionManager.recordTerminalTap()
+      NfcSoundFeedback.playSuccessSound()
       val payload = session.singleUseToken.toByteArray(StandardCharsets.UTF_8)
       payload + SW_OK
     } else {
+      NfcSoundFeedback.playDeniedSound()
       SW_INS_NOT_SUPPORTED
     }
   }
 
   override fun onDeactivated(reason: Int) {
-    // Disarm if link deactivated after a tap or user moves away
+    // Link deactivated
   }
 
   companion object {

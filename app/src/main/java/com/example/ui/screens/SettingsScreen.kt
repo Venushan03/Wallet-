@@ -156,7 +156,7 @@ fun SettingsScreen(
         SettingToggleRow(
           icon = Icons.Rounded.Shield,
           title = "Auto-Lock on Background",
-          subtitle = "Lock Virtual Card Wallet whenever you leave the app",
+          subtitle = "Lock Virtual Card whenever you leave the app",
           checked = settings.autoLockOnBackground,
           onCheckedChange = onSetAutoLockOnBackground,
           testTag = "settings_autolock_switch",
@@ -223,7 +223,7 @@ fun SettingsScreen(
     ) {
       Icon(imageVector = Icons.Rounded.Lock, contentDescription = null)
       Spacer(modifier = Modifier.width(8.dp))
-      Text("Lock Virtual Card Wallet Now")
+      Text("Lock Virtual Card Now")
     }
 
     Spacer(modifier = Modifier.height(16.dp))

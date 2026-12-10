@@ -13,7 +13,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,12 +70,19 @@ import com.example.data.model.ExpiryStatus
 import com.example.data.model.VirtualCard
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.WarmAmber
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.util.CurrencyFormatter
 import kotlin.math.abs
+
+enum class CardTiltGestureMode {
+  ALL,
+  HORIZONTAL_ONLY,
+  VERTICAL_ONLY,
+  NONE,
+}
 
 @Composable
 fun VirtualCard3D(
@@ -82,7 +92,7 @@ fun VirtualCard3D(
   expiryLeadDays: Int,
   onFlipToggle: () -> Unit,
   modifier: Modifier = Modifier,
-  interactiveTilt: Boolean = true,
+  tiltGestureMode: CardTiltGestureMode = CardTiltGestureMode.ALL,
   externalScale: Float = 1f,
   externalRotationY: Float = 0f,
 ) {
@@ -154,23 +164,47 @@ fun VirtualCard3D(
           spotColor = card.style.gradientColors.last().copy(alpha = 0.55f),
         )
         .clip(cardShape)
-        .pointerInput(interactiveTilt) {
-          if (!interactiveTilt) return@pointerInput
-          detectDragGestures(
-            onDragEnd = {
-              targetTiltX = 0f
-              targetTiltY = 0f
-            },
-            onDragCancel = {
-              targetTiltX = 0f
-              targetTiltY = 0f
-            },
-            onDrag = { change, dragAmount ->
-              change.consume()
-              targetTiltY = (targetTiltY + dragAmount.x * 0.14f).coerceIn(-22f, 22f)
-              targetTiltX = (targetTiltX - dragAmount.y * 0.14f).coerceIn(-16f, 16f)
-            },
-          )
+        .pointerInput(tiltGestureMode) {
+          when (tiltGestureMode) {
+            CardTiltGestureMode.NONE -> Unit
+            CardTiltGestureMode.ALL -> {
+              detectDragGestures(
+                onDragEnd = {
+                  targetTiltX = 0f
+                  targetTiltY = 0f
+                },
+                onDragCancel = {
+                  targetTiltX = 0f
+                  targetTiltY = 0f
+                },
+                onDrag = { change, dragAmount ->
+                  change.consume()
+                  targetTiltY = (targetTiltY + dragAmount.x * 0.14f).coerceIn(-22f, 22f)
+                  targetTiltX = (targetTiltX - dragAmount.y * 0.14f).coerceIn(-16f, 16f)
+                },
+              )
+            }
+            CardTiltGestureMode.HORIZONTAL_ONLY -> {
+              detectHorizontalDragGestures(
+                onDragEnd = { targetTiltY = 0f },
+                onDragCancel = { targetTiltY = 0f },
+                onHorizontalDrag = { change, dragAmount ->
+                  change.consume()
+                  targetTiltY = (targetTiltY + dragAmount * 0.16f).coerceIn(-22f, 22f)
+                },
+              )
+            }
+            CardTiltGestureMode.VERTICAL_ONLY -> {
+              detectVerticalDragGestures(
+                onDragEnd = { targetTiltX = 0f },
+                onDragCancel = { targetTiltX = 0f },
+                onVerticalDrag = { change, dragAmount ->
+                  change.consume()
+                  targetTiltX = (targetTiltX - dragAmount * 0.16f).coerceIn(-16f, 16f)
+                },
+              )
+            }
+          }
         }
         .pointerInput(Unit) { detectTapGestures(onTap = { onFlipToggle() }) }
   ) {
@@ -304,6 +338,19 @@ private fun CardFrontFace(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.weight(1f),
         ) {
+          if (card.isPinned) {
+            Surface(
+              color = ElectricCyan.copy(alpha = 0.25f),
+              shape = RoundedCornerShape(50),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = "Pinned card",
+                tint = Color.White,
+                modifier = Modifier.padding(5.dp).size(13.dp),
+              )
+            }
+          }
           Text(
             text = card.nickname.ifBlank { "Virtual Card" },
             style =
@@ -491,7 +538,6 @@ private fun CardBackFace(
   ambientPhase: Float,
 ) {
   val cardShape = RoundedCornerShape(24.dp)
-  val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.US) }
 
   Box(
     modifier =
@@ -626,7 +672,7 @@ private fun CardBackFace(
           HolographicSealCanvas(accent = card.style.accentColor, tiltX = tiltX, tiltY = tiltY)
           Column {
             Text(
-              text = "VIRTUAL CARD WALLET • VCW",
+              text = "VIRTUAL CARD • VCW",
               fontSize = 9.sp,
               fontWeight = FontWeight.Bold,
               letterSpacing = 0.9.sp,
@@ -634,7 +680,7 @@ private fun CardBackFace(
             )
             val limitText =
               if (card.spendingLimit > 0.0) {
-                "Remaining: ${currencyFormat.format(card.remainingLimit)} / ${currencyFormat.format(card.spendingLimit)}"
+                "Left: ${CurrencyFormatter.formatLkr(card.remainingLimit)} / ${CurrencyFormatter.formatLkr(card.spendingLimit)}"
               } else {
                 "Offline Keystore Encrypted"
               }

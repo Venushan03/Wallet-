@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -48,13 +49,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,7 +102,7 @@ fun VaultLockScreen(
     if (activity != null && canUseBiometric) {
       BiometricHelper.authenticate(
         activity = activity,
-        title = "Unlock Virtual Card Wallet",
+        title = "Unlock Virtual Card",
         subtitle = "Authenticate to access your offline encrypted cards",
         onSuccess = onBiometricSuccess,
         onError = { msg ->
@@ -204,7 +208,7 @@ fun VaultLockScreen(
 
       Spacer(modifier = Modifier.height(24.dp))
 
-      // 3D Floating Shield Emblem
+      // 3D Floating VCW Logo Emblem
       Box(
         contentAlignment = Alignment.Center,
         modifier =
@@ -219,35 +223,19 @@ fun VaultLockScreen(
         Box(
           modifier =
             Modifier.size(114.dp)
-              .background(
-                brush =
-                  Brush.linearGradient(
-                    listOf(
-                      ElectricCyan.copy(alpha = 0.24f),
-                      VioletGlow.copy(alpha = 0.22f),
-                    )
-                  ),
-                shape = CircleShape,
-              )
+              .clip(CircleShape)
               .border(
-                width = 1.5.dp,
+                width = 2.dp,
                 brush = Brush.linearGradient(listOf(ElectricCyan, VioletGlow)),
                 shape = CircleShape,
               ),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Shield,
-            contentDescription = "VCW Vault Shield",
-            tint = ElectricCyan,
-            modifier = Modifier.size(54.dp),
-          )
-          Text(
-            text = "VCW",
-            fontFamily = SpaceGroteskFamily,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onBackground,
+          Image(
+            painter = painterResource(R.drawable.vcw_launcher_foreground_1796829484588),
+            contentDescription = "VCW App Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().clip(CircleShape),
           )
         }
       }
@@ -470,7 +458,7 @@ fun VaultLockScreen(
               modifier = Modifier.fillMaxWidth().height(50.dp).testTag("enter_vault_button"),
               shape = RoundedCornerShape(16.dp),
             ) {
-              Text("Open Virtual Card Wallet")
+              Text("Open Virtual Card")
             }
           }
         }

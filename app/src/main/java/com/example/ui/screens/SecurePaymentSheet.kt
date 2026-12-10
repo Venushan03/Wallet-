@@ -58,13 +58,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PaymentRecord
 import com.example.data.model.VirtualCard
+import com.example.nfc.NfcSoundFeedback
 import com.example.reminders.ExpiryCalculator
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.VaultEmerald
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.util.CurrencyFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,7 +99,6 @@ fun SecurePaymentSheet(
   var selectedCategory by remember { mutableStateOf("Shopping") }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var completedRecord by remember { mutableStateOf<PaymentRecord?>(null) }
-  val currency = remember { NumberFormat.getCurrencyInstance(Locale.US) }
 
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(
@@ -114,7 +113,6 @@ fun SecurePaymentSheet(
       if (completedRecord != null) {
         PaymentSuccessView(
           record = completedRecord!!,
-          currency = currency,
           onDone = onDismiss,
         )
       } else {
@@ -238,8 +236,8 @@ fun SecurePaymentSheet(
                 errorMessage = null
               }
             },
-            label = { Text("Amount ($)") },
-            placeholder = { Text("49.99") },
+            label = { Text("Amount (Rs.)") },
+            placeholder = { Text("1500.00") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFamily),
@@ -267,8 +265,14 @@ fun SecurePaymentSheet(
               val card = selectedCard ?: return@Button
               val amount = amountText.toDoubleOrNull()
               when {
-                merchant.isBlank() -> errorMessage = "Enter a merchant or description."
-                amount == null || amount <= 0.0 -> errorMessage = "Enter a valid positive amount."
+                merchant.isBlank() -> {
+                  NfcSoundFeedback.playDeniedSound()
+                  errorMessage = "Enter a merchant or description."
+                }
+                amount == null || amount <= 0.0 -> {
+                  NfcSoundFeedback.playDeniedSound()
+                  errorMessage = "Enter a valid positive amount in Rs."
+                }
                 else -> {
                   onRequestAuthorize(card, merchant, amount, selectedCategory) { result ->
                     result
@@ -304,7 +308,6 @@ fun SecurePaymentSheet(
 @Composable
 private fun PaymentSuccessView(
   record: PaymentRecord,
-  currency: NumberFormat,
   onDone: () -> Unit,
 ) {
   val infinite = rememberInfiniteTransition(label = "nfc_pulse")
@@ -351,7 +354,7 @@ private fun PaymentSuccessView(
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-      text = currency.format(record.amount),
+      text = CurrencyFormatter.formatLkr(record.amount),
       style =
         MaterialTheme.typography.headlineLarge.copy(
           fontFamily = JetBrainsMonoFamily,
@@ -367,6 +370,7 @@ private fun PaymentSuccessView(
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ReceiptLine("Merchant", record.merchantName)
+        ReceiptLine("Method", record.paymentChannel)
         ReceiptLine("Card", "${record.cardNickname} (••${record.cardLast4})")
         ReceiptLine("Single-Use Token", record.tokenPreview)
         ReceiptLine("Verified Via", record.authMethod)
